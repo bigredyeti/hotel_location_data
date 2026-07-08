@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Numa &amp; Native by Numa — UK Properties Map</title>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+<style>
+  :root {
+    --ink: #1c1c1c;
+    --paper: #faf7f2;
+    --accent: #c1502e;
+    --line: #e2dcd2;
+    --muted: #7a7367;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+  }
+  header {
+    padding: 20px 24px 16px;
+    border-bottom: 1px solid var(--line);
+    background: #fff;
+  }
+  header h1 {
+    margin: 0 0 4px;
+    font-size: 1.4rem;
+    letter-spacing: -0.01em;
+  }
+  header p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .layout {
+    display: flex;
+    flex-wrap: wrap;
+    height: calc(100vh - 78px);
+  }
+  #map {
+    flex: 1 1 60%;
+    min-width: 320px;
+    min-height: 420px;
+  }
+  #key {
+    flex: 1 1 340px;
+    max-width: 420px;
+    overflow-y: auto;
+    background: #fff;
+    border-left: 1px solid var(--line);
+    padding: 12px;
+  }
+  #key h2 {
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin: 8px 8px 10px;
+  }
+  .filters {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 0 8px 10px;
+  }
+  .filters button {
+    border: 1px solid var(--line);
+    background: #fff;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    color: var(--ink);
+  }
+  .filters button.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .card {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin: 0 8px 10px;
+    cursor: pointer;
+    transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+  .card:hover, .card.highlight {
+    border-color: var(--accent);
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+  }
+  .card .name {
+    font-weight: 600;
+    font-size: 0.95rem;
+    margin-bottom: 2px;
+  }
+  .card .meta {
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 0.68rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-right: 6px;
+    color: #fff;
+  }
+  .badge.native { background: #2f6f4f; }
+  .badge.apartment { background: #4a6fa5; }
+  .badge.numa { background: var(--accent); }
+  .links a {
+    font-size: 0.78rem;
+    text-decoration: none;
+    color: var(--accent);
+    margin-right: 12px;
+    font-weight: 600;
+  }
+  .links a:hover { text-decoration: underline; }
+  .popup-title { font-weight: 700; margin-bottom: 2px; }
+  .popup-meta { font-size: 0.78rem; color: #555; margin-bottom: 6px; }
+  .popup-links a { display: block; font-size: 0.8rem; color: var(--accent); margin-top: 2px; text-decoration: none; font-weight: 600; }
+  #status { padding: 8px 8px 0; font-size: 0.78rem; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Numa &amp; Native by Numa — UK Properties</h1>
+  <p>Interactive map of the UK portfolio, built on OpenStreetMap. Data loaded from <code>numa_native_uk_properties.csv</code>.</p>
+</header>
+
+<div class="layout">
+  <div id="map"></div>
+  <div id="key">
+    <h2>Properties</h2>
+    <div class="filters" id="filters">
+      <button data-brand="all" class="active">All</button>
+      <button data-brand="Native by Numa">Native by Numa</button>
+      <button data-brand="Native Apartment Collection">Apartment Collection</button>
+      <button data-brand="Numa">Numa</button>
+    </div>
+    <div id="status">Loading properties…</div>
+    <div id="list"></div>
+  </div>
+</div>
+
+<script>
+const CSV_PATH = "numa_native_uk_properties.csv";
+
+const map = L.map('map', { scrollWheelZoom: true }).setView([53.5, -2.5], 6);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+const brandClass = {
+  "Native by Numa": "native",
+  "Native Apartment Collection": "apartment",
+  "Numa": "numa"
+};
+
+const brandColor = {
+  "Native by Numa": "#2f6f4f",
+  "Native Apartment Collection": "#4a6fa5",
+  "Numa": "#c1502e"
+};
+
+let markers = {};   // name -> marker
+let rows = [];
+let activeBrand = "all";
+
+function makeIcon(brand) {
+  const color = brandColor[brand] || "#555";
+  return L.divIcon({
+    className: "",
+    html: `<div style="width:16px;height:16px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,0.25);"></div>`,
+    iconSize: [16, 16],
+    iconAnchor: [8, 8],
+    popupAnchor: [0, -8]
+  });
+}
+
+function renderList() {
+  const list = document.getElementById('list');
+  list.innerHTML = "";
+  const visible = rows.filter(r => activeBrand === "all" || r.brand === activeBrand);
+
+  visible.forEach(r => {
+    const card = document.createElement('div');
+    card.className = "card";
+    card.id = "card-" + r._id;
+    card.innerHTML = `
+      <div class="name">${r.name}</div>
+      <div class="meta">
+        <span class="badge ${brandClass[r.brand] || ''}">${r.brand}</span>
+        ${r.city}${r.room_count ? " · " + r.room_count + " rooms" : ""}
+      </div>
+      <div class="links">
+        <a href="${r.brand_website}" target="_blank" rel="noopener">Brand site ↗</a>
+        <a href="${r.booking_com_link}" target="_blank" rel="noopener">Booking.com ↗</a>
+      </div>
+    `;
+    card.addEventListener('click', () => {
+      const m = markers[r._id];
+      if (m) {
+        map.setView(m.getLatLng(), 15, { animate: true });
+        m.openPopup();
+      }
+    });
+    list.appendChild(card);
+  });
+
+  document.getElementById('status').textContent = `${visible.length} of ${rows.length} properties shown`;
+}
+
+function renderMarkers() {
+  Object.values(markers).forEach(m => map.removeLayer(m));
+  markers = {};
+
+  const visible = rows.filter(r => activeBrand === "all" || r.brand === activeBrand);
+  const bounds = [];
+
+  visible.forEach(r => {
+    if (!r.latitude || !r.longitude) return;
+    const lat = parseFloat(r.latitude);
+    const lng = parseFloat(r.longitude);
+    if (isNaN(lat) || isNaN(lng)) return;
+
+    const marker = L.marker([lat, lng], { icon: makeIcon(r.brand) }).addTo(map);
+    marker.bindPopup(`
+      <div class="popup-title">${r.name}</div>
+      <div class="popup-meta">${r.brand} · ${r.city}${r.room_count ? " · " + r.room_count + " rooms" : ""}</div>
+      <div class="popup-links">
+        <a href="${r.brand_website}" target="_blank" rel="noopener">Brand website ↗</a>
+        <a href="${r.booking_com_link}" target="_blank" rel="noopener">Book on Booking.com ↗</a>
+      </div>
+    `);
+    marker.on('click', () => {
+      document.querySelectorAll('.card').forEach(c => c.classList.remove('highlight'));
+      const card = document.getElementById('card-' + r._id);
+      if (card) {
+        card.classList.add('highlight');
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+
+    markers[r._id] = marker;
+    bounds.push([lat, lng]);
+  });
+
+  if (bounds.length) {
+    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
+  }
+}
+
+document.getElementById('filters').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  document.querySelectorAll('#filters button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  activeBrand = btn.dataset.brand;
+  renderList();
+  renderMarkers();
+});
+
+function loadCSV() {
+  Papa.parse(CSV_PATH, {
+    download: true,
+    header: true,
+    skipEmptyLines: true,
+    complete: (results) => {
+      rows = results.data.map((r, i) => ({ ...r, _id: i }));
+      renderList();
+      renderMarkers();
+    },
+    error: (err) => {
+      document.getElementById('status').textContent =
+        "Could not load " + CSV_PATH + ". Make sure it's in the same folder/repo as this page.";
+      console.error(err);
+    }
+  });
+}
+
+loadCSV();
+</script>
+
+</body>
+</html>
