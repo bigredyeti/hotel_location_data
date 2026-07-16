@@ -149,6 +149,13 @@
       <button data-brand="Numa">Numa</button>
     </div>
     <div id="status">Loading properties…</div>
+    <div id="loader" style="display:none; padding: 4px 8px 12px;">
+      <label for="csvFile" style="font-size:0.8rem; display:block; margin-bottom:6px; color:var(--muted);">
+        Couldn't auto-load the CSV (this happens when the page is opened directly from disk).
+        Select <code>numa_native_uk_properties.csv</code> manually:
+      </label>
+      <input type="file" id="csvFile" accept=".csv" />
+    </div>
     <div id="list"></div>
   </div>
 </div>
@@ -273,23 +280,55 @@ document.getElementById('filters').addEventListener('click', (e) => {
   renderMarkers();
 });
 
+function ingestParsedCSV(results) {
+  rows = results.data
+    .filter(r => r.name && r.name.trim())
+    .map((r, i) => ({ ...r, _id: i }));
+  document.getElementById('loader').style.display = "none";
+  renderList();
+  renderMarkers();
+}
+
+function showLocalPicker(message) {
+  document.getElementById('status').textContent = message;
+  document.getElementById('loader').style.display = "block";
+}
+
 function loadCSV() {
+  // First attempt: fetch the CSV relative to this page (works when hosted,
+  // e.g. on GitHub Pages, or run via a local dev server).
   Papa.parse(CSV_PATH, {
     download: true,
     header: true,
     skipEmptyLines: true,
     complete: (results) => {
-      rows = results.data.map((r, i) => ({ ...r, _id: i }));
-      renderList();
-      renderMarkers();
+      if (!results.data.length) {
+        showLocalPicker("CSV loaded but appears empty. Select the file manually below:");
+        return;
+      }
+      ingestParsedCSV(results);
     },
-    error: (err) => {
-      document.getElementById('status').textContent =
-        "Could not load " + CSV_PATH + ". Make sure it's in the same folder/repo as this page.";
-      console.error(err);
+    error: () => {
+      // Fallback: browsers block fetch() on file:// pages (opened by double-click).
+      // Let the user pick the CSV file manually instead.
+      showLocalPicker("Auto-load failed — likely opened directly from disk. Select the file manually below:");
     }
   });
 }
+
+document.getElementById('csvFile').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  Papa.parse(file, {
+    header: true,
+    skipEmptyLines: true,
+    complete: ingestParsedCSV,
+    error: (err) => {
+      document.getElementById('status').textContent = "Couldn't parse that file — is it the right CSV?";
+      console.error(err);
+    }
+  });
+});
 
 loadCSV();
 </script>
